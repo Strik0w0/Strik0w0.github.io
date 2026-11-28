@@ -180,7 +180,7 @@
                 </div>
                 <div class="p-6 overflow-y-auto space-y-4">
                     <p class="text-sm text-slate-600">
-                        Cette application interroge directement l'endpoint public <a href="https://query.wikidata.org/" target="_blank" class="text-indigo-600 underline font-medium">Wikidata Query Service</a> (comme le fait la librairie <strong>Sgvizler2</strong>). Voici la dernière requête générée :
+                        Cette application recherche d'abord le titre via l'API Wikidata, puis interroge l'endpoint public <a href="https://query.wikidata.org/" target="_blank" class="text-indigo-600 underline font-medium">Wikidata Query Service</a>. Voici la dernière requête SPARQL envoyée :
                     </p>
                     <div class="relative">
                         <pre id="sparqlCodeBlock" class="bg-slate-900 text-emerald-400 p-4 rounded-xl text-xs overflow-x-auto font-mono leading-relaxed"></pre>
@@ -213,10 +213,9 @@
 
         L.control.zoom({ position: 'topright' }).addTo(map);
 
-        // Fond de carte élégant (CartoDB Positron)
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/attributions">CARTO</a> | Données: <a href="https://www.wikidata.org/">Wikidata</a>',
-            subdomains: 'abcd',
+        // Fond de carte OpenStreetMap, sans clé API
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Données: <a href="https://www.wikidata.org/">Wikidata</a>',
             maxZoom: 19
         }).addTo(map);
 
@@ -227,28 +226,75 @@
         // ============================================================================
         // 2. GESTION DES REQUÊTES SPARQL VERS WIKIDATA
         // ============================================================================
+        const WIKIDATA_API_ENDPOINT = 'https://www.wikidata.org/w/api.php';
         const WIKIDATA_ENDPOINT = 'https://query.wikidata.org/sparql';
 
-        /**
-         * Construit la requête SPARQL pour trouver une chanson, son artiste/groupe,
-         * et les coordonnées GPS du lieu de formation (P740) ou de naissance (P19).
-         */
-        function buildSparqlQuery(songTitle) {
-            // Échapper les guillemets pour éviter toute injection SPARQL
-            const cleanTitle = songTitle.replace(/"/g, '\\"').trim();
+        async function fetchWikidata(url, options) {
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const response = await fetch(url, options);
+                if (![502, 503, 504].includes(response.status) || attempt === 1) {
+                    return response;
+                }
+                await new Promise(resolve => setTimeout(resolve, 600));
+            }
+            throw new Error('Requête Wikidata impossible.');
+        }
 
+        async function searchSongEntityIds(songTitle) {
+            const normalizedTitle = songTitle.trim().toLocaleLowerCase();
+
+            for (const language of ['fr', 'en']) {
+                const params = new URLSearchParams({
+                    action: 'wbsearchentities',
+                    search: songTitle.trim(),
+                    language,
+                    uselang: 'fr',
+                    type: 'item',
+                    limit: '10',
+                    format: 'json',
+                    origin: '*'
+                });
+                const response = await fetchWikidata(`${WIKIDATA_API_ENDPOINT}?${params}`);
+
+                if (!response.ok) {
+                    throw new Error(`Erreur réseau Wikidata (${response.status})`);
+                }
+
+                const data = await response.json();
+                if (!Array.isArray(data.search)) {
+                    throw new Error('Réponse de recherche Wikidata invalide.');
+                }
+
+                const matchingIds = data.search
+                    .filter(entity =>
+                        typeof entity.id === 'string' &&
+                        /^Q\d+$/.test(entity.id) &&
+                        typeof entity.label === 'string' &&
+                        entity.label.trim().toLocaleLowerCase() === normalizedTitle
+                    )
+                    .map(entity => entity.id);
+
+                if (matchingIds.length > 0) {
+                    return [...new Set(matchingIds)];
+                }
+            }
+
+            return [];
+        }
+
+        /**
+         * Construit une requête ciblée sur les entités chanson trouvées par l'API Wikidata.
+         */
+        function buildSparqlQuery(songIds) {
+            const songValues = songIds.map(id => `wd:${id}`).join(' ');
             return `PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
 PREFIX wikibase: <http://wikiba.se/ontology#>
 PREFIX bd: <http://www.bigdata.com/rdf#>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
 SELECT DISTINCT ?song ?songLabel ?artist ?artistLabel ?origin ?originLabel ?coords ?originType WHERE {
-  # 1. Recherche de l'entité par son label (anglais ou français)
-  VALUES ?lang { "en" "fr" }
-  ?song rdfs:label ?label .
-  FILTER(LCASE(STR(?label)) = LCASE("${cleanTitle}"))
-  FILTER(LANG(?label) = ?lang)
+  # 1. Limiter la requête aux entités chanson trouvées via l'API Wikidata
+  VALUES ?song { ${songValues} }
 
   # 2. Vérifier que c'est bien une œuvre musicale (Chanson, Single, Composition...)
   ?song wdt:P31/wdt:P279* ?type .
@@ -278,7 +324,7 @@ LIMIT 5`;
         }
 
         // Afficher une requête par défaut dans la modale au démarrage
-        let lastExecutedSparql = buildSparqlQuery("Bohemian Rhapsody");
+        let lastExecutedSparql = 'La requête SPARQL apparaîtra après la recherche d\'un titre.';
         document.getElementById('sparqlCodeBlock').textContent = lastExecutedSparql;
 
         /**
@@ -299,13 +345,20 @@ LIMIT 5`;
          * Exécute la requête SPARQL via Fetch API (format JSON)
          */
         async function fetchSongOriginFromWikidata(songTitle) {
-            const query = buildSparqlQuery(songTitle);
+            const songIds = await searchSongEntityIds(songTitle);
+            if (songIds.length === 0) {
+                lastExecutedSparql = '# Aucun titre correspondant trouvé dans Wikidata.';
+                document.getElementById('sparqlCodeBlock').textContent = lastExecutedSparql;
+                return [];
+            }
+
+            const query = buildSparqlQuery(songIds);
             lastExecutedSparql = query;
             document.getElementById('sparqlCodeBlock').textContent = query;
 
             const url = `${WIKIDATA_ENDPOINT}?query=${encodeURIComponent(query)}`;
 
-            const response = await fetch(url, {
+            const response = await fetchWikidata(url, {
                 headers: {
                     'Accept': 'application/sparql-results+json'
                 }
@@ -501,7 +554,7 @@ LIMIT 5`;
             songInput.value = queryText;
             searchBtn.disabled = true;
             searchBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
-            showStatus(`Interrogation SPARQL de Wikidata pour « ${queryText} »...`, 'info');
+            showStatus(`Recherche de « ${queryText} » sur Wikidata...`, 'info');
 
             try {
                 const bindings = await fetchSongOriginFromWikidata(queryText);
