@@ -285,9 +285,11 @@
         /**
          * Construit une requête ciblée sur les entités chanson trouvées par l'API Wikidata.
          */
-        function buildSparqlQuery(songIds) {
+        function buildSparqlQuery(songIds, songTitle) {
             const songValues = songIds.map(id => `wd:${id}`).join(' ');
-            return `PREFIX wd: <http://www.wikidata.org/entity/>
+            const safeSongTitle = songTitle.trim().replace(/[\r\n]+/g, ' ');
+            return `# Titre recherché : ${safeSongTitle}
+PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
 PREFIX wikibase: <http://wikiba.se/ontology#>
 PREFIX bd: <http://www.bigdata.com/rdf#>
@@ -352,7 +354,7 @@ LIMIT 5`;
                 return [];
             }
 
-            const query = buildSparqlQuery(songIds);
+            const query = buildSparqlQuery(songIds, songTitle);
             lastExecutedSparql = query;
             document.getElementById('sparqlCodeBlock').textContent = query;
 
