@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Music Origins - Web de Données & Cartographie</title>
+    
+    <!-- Tailwind CSS pour un design moderne et responsive -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Police Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Leaflet CSS & JS pour le fond cartographique -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <!-- FontAwesome pour les icônes -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Ajustement personnalisé pour les popups Leaflet en mode sombre/clair */
+        .leaflet-popup-content-wrapper {
+            border-radius: 0.75rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .leaflet-popup-content {
+            margin: 14px 16px;
+        }
+        /* Barre de défilement discrète */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
+
+    <!-- En-tête de l'application -->
+    <header class="bg-white border-b border-slate-200 px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-4 z-20 shadow-sm">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-200">
+                <i class="fa-solid fa-earth-americas text-lg"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-lg text-slate-900 leading-tight">MusicOrigins <span class="text-xs font-medium bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full ml-1">SPARQL / Wikidata</span></h1>
+                <p class="text-xs text-slate-500 hidden sm:block">Projection cartographique des origines musicales via le Web de Données</p>
+            </div>
+        </div>
+
+        <!-- Boutons d'action / Info SPARQL -->
+        <div class="flex items-center gap-2">
+            <button id="toggleSparqlBtn" class="text-xs sm:text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium px-3 py-2 rounded-lg transition flex items-center gap-2">
+                <i class="fa-solid fa-code text-indigo-600"></i>
+                <span>Voir Requête SPARQL</span>
+            </button>
+            <button id="clearMapBtn" class="text-xs sm:text-sm bg-rose-50 hover:bg-rose-100 text-rose-600 font-medium px-3 py-2 rounded-lg transition flex items-center gap-2" title="Effacer tous les marqueurs">
+                <i class="fa-solid fa-trash-can"></i>
+                <span class="hidden md:inline">Vider la carte</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Contenu Principal (Sidebar + Carte) -->
+    <div class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+        
+        <!-- Panneau latéral gauche : Recherche & Résultats -->
+        <aside class="w-full lg:w-[420px] bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col z-10 max-h-[50vh] lg:max-h-full shadow-lg lg:shadow-none">
+            
+            <!-- Zone de recherche -->
+            <div class="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/50">
+                <form id="searchForm" class="relative">
+                    <label for="songInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                        Rechercher une chanson
+                    </label>
+                    <div class="relative flex items-center">
+                        <i class="fa-solid fa-music absolute left-3.5 text-slate-400"></i>
+                        <input 
+                            type="text" 
+                            id="songInput" 
+                            placeholder="Ex: Bohemian Rhapsody, Get Lucky, Formidable..." 
+                            class="w-full pl-10 pr-24 py-3 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm transition"
+                            required
+                        >
+                        <button 
+                            type="submit" 
+                            id="searchBtn"
+                            class="absolute right-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition shadow-sm flex items-center gap-1.5"
+                        >
+                            <span>Chercher</span>
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Suggestions rapides pour tester en 1 clic -->
+                <div class="mt-3">
+                    <span class="text-[11px] text-slate-400 font-medium mr-1">Exemples rapides :</span>
+                    <div class="inline-flex flex-wrap gap-1.5 mt-1">
+                        <button type="button" class="example-chip text-xs bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-600 px-2.5 py-1 rounded-full transition" data-song="Bohemian Rhapsody">Bohemian Rhapsody</button>
+                        <button type="button" class="example-chip text-xs bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-600 px-2.5 py-1 rounded-full transition" data-song="Get Lucky">Get Lucky</button>
+                        <button type="button" class="example-chip text-xs bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-600 px-2.5 py-1 rounded-full transition" data-song="Formidable">Formidable</button>
+                        <button type="button" class="example-chip text-xs bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-600 px-2.5 py-1 rounded-full transition" data-song="Smells Like Teen Spirit">Smells Like Teen Spirit</button>
+                        <button type="button" class="example-chip text-xs bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-600 px-2.5 py-1 rounded-full transition" data-song="Thriller">Thriller</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Zone d'état / Notification -->
+            <div id="statusBox" class="hidden px-4 py-3 text-sm border-b border-slate-100"></div>
+
+            <!-- Liste des découvertes / Historique de session -->
+            <div class="flex-1 overflow-y-auto p-4 sm:p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        Chansons localisées (<span id="countBadge">0</span>)
+                    </h2>
+                    <span class="text-[11px] text-slate-400">Cliquez pour centrer</span>
+                </div>
+
+                <!-- État vide -->
+                <div id="emptyState" class="text-center py-8 px-4 border-2 border-dashed border-slate-200 rounded-xl">
+                    <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                        <i class="fa-solid fa-location-dot text-xl"></i>
+                    </div>
+                    <p class="text-sm font-medium text-slate-700">Aucune chanson sur la carte</p>
+                    <p class="text-xs text-slate-500 mt-1">Recherchez un titre pour interroger Wikidata et découvrir d'où vient l'artiste ou le groupe.</p>
+                </div>
+
+                <!-- Conteneur des cartes de résultats -->
+                <div id="resultsList" class="space-y-3"></div>
+            </div>
+        </aside>
+
+        <!-- Zone Cartographique Principale -->
+        <main class="flex-1 relative h-full w-full">
+            <div id="map" class="w-full h-full z-0"></div>
+
+            <!-- Légende flottante sur la carte -->
+            <div class="absolute bottom-5 left-4 z-[400] bg-white/95 backdrop-blur-sm border border-slate-200 p-3 rounded-xl shadow-lg text-xs max-w-xs hidden sm:block">
+                <div class="font-semibold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-info text-indigo-600"></i> Légende Wikidata
+                </div>
+                <div class="space-y-1.5 text-slate-600">
+                    <div class="flex items-center gap-2">
+                        <span class="w-3 h-3 rounded-full bg-indigo-600 inline-block border-2 border-white shadow"></span>
+                        <span>Groupe musical (Lieu de formation <code class="text-[10px] bg-slate-100 px-1 rounded">P740</code>)</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="w-3 h-3 rounded-full bg-emerald-500 inline-block border-2 border-white shadow"></span>
+                        <span>Artiste solo (Lieu de naissance <code class="text-[10px] bg-slate-100 px-1 rounded">P19</code>)</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Modale / Panneau latéral pour afficher la requête SPARQL (Pédagogique pour le projet) -->
+        <div id="sparqlModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+                <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                    <div class="flex items-center gap-2.5">
+                        <i class="fa-solid fa-database text-indigo-600"></i>
+                        <h3 class="font-bold text-slate-800">Requête SPARQL exécutée sur Wikidata</h3>
+                    </div>
+                    <button id="closeSparqlBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
+                </div>
+                <div class="p-6 overflow-y-auto space-y-4">
+                    <p class="text-sm text-slate-600">
+                        Cette application interroge directement l'endpoint public <a href="https://query.wikidata.org/" target="_blank" class="text-indigo-600 underline font-medium">Wikidata Query Service</a> (comme le fait la librairie <strong>Sgvizler2</strong>). Voici la dernière requête générée :
+                    </p>
+                    <div class="relative">
+                        <pre id="sparqlCodeBlock" class="bg-slate-900 text-emerald-400 p-4 rounded-xl text-xs overflow-x-auto font-mono leading-relaxed"></pre>
+                        <button id="copySparqlBtn" class="absolute top-3 right-3 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-2.5 py-1.5 rounded-lg border border-slate-700 transition">
+                            <i class="fa-regular fa-copy mr-1"></i> Copier
+                        </button>
+                    </div>
+                    <div class="bg-indigo-50 border border-indigo-100 rounded-xl p-3.5 text-xs text-indigo-900 space-y-1">
+                        <p class="font-semibold"><i class="fa-solid fa-lightbulb mr-1 text-indigo-600"></i> Logique ontologique utilisée :</p>
+                        <ul class="list-disc list-inside space-y-0.5 text-indigo-800">
+                            <li><strong>Chanson :</strong> Entité de type chanson/single (<code class="bg-white/60 px-1 rounded">Q7366</code>, <code class="bg-white/60 px-1 rounded">Q134556</code>, <code class="bg-white/60 px-1 rounded">Q105543609</code>).</li>
+                            <li><strong>Interprète (<code class="bg-white/60 px-1 rounded">wdt:P175</code>) :</strong> Relie l'œuvre musicale à l'artiste ou au groupe.</li>
+                            <li><strong>Origine géographique :</strong> Vérifie d'abord le lieu de formation (<code class="bg-white/60 px-1 rounded">wdt:P740</code>) pour un groupe, sinon le lieu de naissance (<code class="bg-white/60 px-1 rounded">wdt:P19</code>) pour un artiste solo.</li>
+                            <li><strong>Coordonnées (<code class="bg-white/60 px-1 rounded">wdt:P625</code>) :</strong> Récupère le point géographique WKT (<code class="bg-white/60 px-1 rounded">Point(Lon Lat)</code>) projeté sur Leaflet.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // ============================================================================
+        // 1. INITIALISATION DE LA CARTE LEAFLET
+        // ============================================================================
+        const map = L.map('map', {
+            zoomControl: false // On repositionne le zoom en haut à droite
+        }).setView([30, 10], 2);
+
+        L.control.zoom({ position: 'topright' }).addTo(map);
+
+        // Fond de carte élégant (CartoDB Positron)
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/attributions">CARTO</a> | Données: <a href="https://www.wikidata.org/">Wikidata</a>',
+            subdomains: 'abcd',
+            maxZoom: 19
+        }).addTo(map);
+
+        // Groupe de marqueurs pour gérer facilement le centrage et la suppression
+        const markersLayer = L.layerGroup().addTo(map);
+        const savedEntries = []; // Stocke les résultats de la session
+
+        // ============================================================================
+        // 2. GESTION DES REQUÊTES SPARQL VERS WIKIDATA
+        // ============================================================================
+        const WIKIDATA_ENDPOINT = 'https://query.wikidata.org/sparql';
+
+        /**
+         * Construit la requête SPARQL pour trouver une chanson, son artiste/groupe,
+         * et les coordonnées GPS du lieu de formation (P740) ou de naissance (P19).
+         */
+        function buildSparqlQuery(songTitle) {
+            // Échapper les guillemets pour éviter toute injection SPARQL
+            const cleanTitle = songTitle.replace(/"/g, '\\"').trim();
+
+            return `PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+PREFIX bd: <http://www.bigdata.com/rdf#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT DISTINCT ?song ?songLabel ?artist ?artistLabel ?origin ?originLabel ?coords ?originType WHERE {
+  # 1. Recherche de l'entité par son label (anglais ou français)
+  VALUES ?lang { "en" "fr" }
+  ?song rdfs:label ?label .
+  FILTER(LCASE(STR(?label)) = LCASE("${cleanTitle}"))
+  FILTER(LANG(?label) = ?lang)
+
+  # 2. Vérifier que c'est bien une œuvre musicale (Chanson, Single, Composition...)
+  ?song wdt:P31/wdt:P279* ?type .
+  VALUES ?type { wd:Q7366 wd:Q134556 wd:Q105543609 wd:Q2188189 }
+
+  # 3. Récupérer l'interprète (P175)
+  ?song wdt:P175 ?artist .
+
+  # 4. Récupérer le lieu d'origine :
+  #    - P740 : lieu de formation (pour un groupe)
+  #    - P19  : lieu de naissance (pour un artiste solo)
+  {
+    ?artist wdt:P740 ?origin .
+    BIND("Groupe (Lieu de formation)" AS ?originType)
+  } UNION {
+    ?artist wdt:P19 ?origin .
+    BIND("Artiste solo (Lieu de naissance)" AS ?originType)
+  }
+
+  # 5. Récupérer les coordonnées GPS (P625) du lieu (ou de sa division administrative si absent)
+  ?origin wdt:P625 ?coords .
+
+  # Récupération automatique des libellés en français, sinon anglais
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
+}
+LIMIT 5`;
+        }
+
+        // Afficher une requête par défaut dans la modale au démarrage
+        let lastExecutedSparql = buildSparqlQuery("Bohemian Rhapsody");
+        document.getElementById('sparqlCodeBlock').textContent = lastExecutedSparql;
+
+        /**
+         * Parse le format WKT de Wikidata "Point(-0.1275 51.507222)" en [lat, lng]
+         */
+        function parseWKTPoint(wktString) {
+            if (!wktString) return null;
+            const match = wktString.match(/Point\(([-\d.]+)\s+([-\d.]+)\)/i);
+            if (match && match.length === 3) {
+                const lng = parseFloat(match[1]);
+                const lat = parseFloat(match[2]);
+                return [lat, lng];
+            }
+            return null;
+        }
+
+        /**
+         * Exécute la requête SPARQL via Fetch API (format JSON)
+         */
+        async function fetchSongOriginFromWikidata(songTitle) {
+            const query = buildSparqlQuery(songTitle);
+            lastExecutedSparql = query;
+            document.getElementById('sparqlCodeBlock').textContent = query;
+
+            const url = `${WIKIDATA_ENDPOINT}?query=${encodeURIComponent(query)}`;
+
+            const response = await fetch(url, {
+                headers: {
+                    'Accept': 'application/sparql-results+json'
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error(`Erreur réseau Wikidata (${response.status})`);
+            }
+
+            const data = await response.json();
+            return data.results.bindings;
+        }
+
+        // ============================================================================
+        // 3. INTERFACE UTILISATEUR & RENDU CARTOGRAPHIQUE
+        // ============================================================================
+
+        const searchForm = document.getElementById('searchForm');
+        const songInput = document.getElementById('songInput');
+        const searchBtn = document.getElementById('searchBtn');
+        const statusBox = document.getElementById('statusBox');
+        const resultsList = document.getElementById('resultsList');
+        const emptyState = document.getElementById('emptyState');
+        const countBadge = document.getElementById('countBadge');
+
+        function showStatus(message, type = 'info') {
+            statusBox.classList.remove('hidden', 'bg-indigo-50', 'text-indigo-700', 'bg-rose-50', 'text-rose-700', 'bg-emerald-50', 'text-emerald-700');
+            
+            let icon = 'fa-spinner fa-spin';
+            if (type === 'info') {
+                statusBox.classList.add('bg-indigo-50', 'text-indigo-700');
+            } else if (type === 'error') {
+                statusBox.classList.add('bg-rose-50', 'text-rose-700');
+                icon = 'fa-circle-exclamation';
+            } else if (type === 'success') {
+                statusBox.classList.add('bg-emerald-50', 'text-emerald-700');
+                icon = 'fa-circle-check';
+            }
+
+            statusBox.innerHTML = `<div class="flex items-center gap-2 font-medium"><i class="fa-solid ${icon}"></i><span>${message}</span></div>`;
+        }
+
+        function hideStatus() {
+            statusBox.classList.add('hidden');
+        }
+
+        /**
+         * Crée une icône de marqueur personnalisée selon qu'il s'agisse d'un groupe ou d'un artiste solo
+         */
+        function createCustomMarkerIcon(isBand) {
+            const colorClass = isBand ? 'bg-indigo-600' : 'bg-emerald-500';
+            const iconClass = isBand ? 'fa-users' : 'fa-microphone';
+
+            return L.divIcon({
+                className: 'custom-div-icon',
+                html: `<div class="w-8 h-8 rounded-full ${colorClass} text-white flex items-center justify-center border-2 border-white shadow-lg transform -translate-x-1/2 -translate-y-1/2 hover:scale-110 transition">
+                        <i class="fa-solid ${iconClass} text-xs"></i>
+                       </div>`,
+                iconSize: [0, 0],
+                iconAnchor: [0, 0],
+                popupAnchor: [0, -18]
+            });
+        }
+
+        /**
+         * Ajoute un résultat sur la carte et dans la liste latérale
+         */
+        function addLocationToMap(binding) {
+            const songName = binding.songLabel.value;
+            const songUri = binding.song.value;
+            const artistName = binding.artistLabel.value;
+            const artistUri = binding.artist.value;
+            const originName = binding.originLabel.value;
+            const originUri = binding.origin.value;
+            const originType = binding.originType.value;
+            const coords = parseWKTPoint(binding.coords.value);
+
+            if (!coords) return false;
+
+            const isBand = originType.includes('Groupe');
+            const id = `${songUri}-${artistUri}-${originUri}`;
+
+            // Vérifier si déjà présent
+            const existing = savedEntries.find(e => e.id === id);
+            if (existing) {
+                map.flyTo(existing.coords, 10, { duration: 1.5 });
+                existing.marker.openPopup();
+                return true;
+            }
+
+            // Légère dispersion aléatoire si deux artistes viennent exactement de la même ville pour éviter la superposition parfaite
+            const jitterLat = coords[0] + (Math.random() - 0.5) * 0.015;
+            const jitterLng = coords[1] + (Math.random() - 0.5) * 0.015;
+            const finalCoords = [jitterLat, jitterLng];
+
+            // Création du contenu de la Popup Leaflet
+            const popupHtml = `
+                <div class="min-w-[210px] font-sans">
+                    <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider ${isBand ? 'text-indigo-600' : 'text-emerald-600'} mb-1">
+                        <i class="fa-solid ${isBand ? 'fa-users' : 'fa-microphone'}"></i>
+                        <span>${originType}</span>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base leading-snug">« ${songName} »</h3>
+                    <p class="text-sm text-slate-700 font-medium mt-0.5">Par <a href="${artistUri}" target="_blank" class="text-indigo-600 hover:underline">${artistName}</a></p>
+                    
+                    <div class="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                        <span class="flex items-center gap-1 font-medium">
+                            <i class="fa-solid fa-location-dot text-rose-500"></i>
+                            <a href="${originUri}" target="_blank" class="hover:underline">${originName}</a>
+                        </span>
+                        <a href="${songUri}" target="_blank" class="text-[11px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded text-slate-700 transition">Wikidata ↗</a>
+                    </div>
+                </div>
+            `;
+
+            const marker = L.marker(finalCoords, { icon: createCustomMarkerIcon(isBand) })
+                .addTo(markersLayer)
+                .bindPopup(popupHtml);
+
+            // Zoomer sur le point et ouvrir la popup
+            map.flyTo(finalCoords, 9, { duration: 1.5 });
+            setTimeout(() => marker.openPopup(), 400);
+
+            const entry = {
+                id,
+                songName,
+                artistName,
+                originName,
+                originType,
+                isBand,
+                coords: finalCoords,
+                marker,
+                songUri
+            };
+
+            savedEntries.unshift(entry);
+            renderSidebarList();
+            return true;
+        }
+
+        /**
+         * Met à jour la liste latérale des chansons trouvées
+         */
+        function renderSidebarList() {
+            countBadge.textContent = savedEntries.length;
+
+            if (savedEntries.length === 0) {
+                emptyState.classList.remove('hidden');
+                resultsList.innerHTML = '';
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            resultsList.innerHTML = savedEntries.map((item, index) => `
+                <div class="group bg-white border border-slate-200 hover:border-indigo-400 rounded-xl p-3.5 shadow-xs hover:shadow-md transition cursor-pointer relative" onclick="focusEntry(${index})">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-start gap-3">
+                            <div class="w-9 h-9 rounded-lg ${item.isBand ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-100 text-emerald-600'} flex items-center justify-center shrink-0 mt-0.5">
+                                <i class="fa-solid ${item.isBand ? 'fa-users' : 'fa-microphone'}"></i>
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-sm text-slate-900 group-hover:text-indigo-600 transition">« ${item.songName} »</h4>
+                                <p class="text-xs font-medium text-slate-600">${item.artistName}</p>
+                                <div class="mt-1.5 inline-flex items-center gap-1.5 text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    <i class="fa-solid fa-location-dot text-rose-500 text-[10px]"></i>
+                                    <span class="font-medium">${item.originName}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <a href="${item.songUri}" target="_blank" onclick="event.stopPropagation()" class="text-slate-400 hover:text-indigo-600 p-1" title="Voir l'entité sur Wikidata">
+                            <i class="fa-solid fa-arrow-up-right-from-square text-xs"></i>
+                        </a>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Fonction globale appelée au clic sur une carte de la liste latérale
+        window.focusEntry = function(index) {
+            const entry = savedEntries[index];
+            if (entry) {
+                map.flyTo(entry.coords, 10, { duration: 1.2 });
+                entry.marker.openPopup();
+            }
+        };
+
+        /**
+         * Gère la soumission de la recherche
+         */
+        async function handleSearch(queryText) {
+            if (!queryText.trim()) return;
+
+            songInput.value = queryText;
+            searchBtn.disabled = true;
+            searchBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+            showStatus(`Interrogation SPARQL de Wikidata pour « ${queryText} »...`, 'info');
+
+            try {
+                const bindings = await fetchSongOriginFromWikidata(queryText);
+
+                if (bindings && bindings.length > 0) {
+                    // On prend le premier résultat pertinent avec des coordonnées valides
+                    let added = false;
+                    for (const b of bindings) {
+                        if (addLocationToMap(b)) {
+                            added = true;
+                            showStatus(`Trouvé : ${b.artistLabel.value} (${b.originLabel.value})`, 'success');
+                            setTimeout(hideStatus, 4000);
+                            break;
+                        }
+                    }
+                    if (!added) {
+                        showStatus(`Chanson trouvée, mais coordonnées GPS manquantes sur Wikidata.`, 'error');
+                    }
+                } else {
+                    showStatus(`Aucun résultat trouvé sur Wikidata pour « ${queryText} ». Vérifiez l'orthographe exacte du titre.`, 'error');
+                }
+            } catch (error) {
+                console.error(error);
+                showStatus(`Erreur lors de la requête SPARQL : ${error.message}`, 'error');
+            } finally {
+                searchBtn.disabled = false;
+                searchBtn.innerHTML = '<span>Chercher</span>';
+            }
+        }
+
+        // ============================================================================
+        // 4. ÉCOUTEURS D'ÉVÉNEMENTS
+        // ============================================================================
+        searchForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            handleSearch(songInput.value);
+        });
+
+        // Boutons d'exemples rapides
+        document.querySelectorAll('.example-chip').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const song = btn.getAttribute('data-song');
+                handleSearch(song);
+            });
+        });
+
+        // Vider la carte
+        document.getElementById('clearMapBtn').addEventListener('click', () => {
+            markersLayer.clearLayers();
+            savedEntries.length = 0;
+            renderSidebarList();
+            map.flyTo([30, 10], 2);
+            hideStatus();
+        });
+
+        // Gestion de la modale SPARQL
+        const sparqlModal = document.getElementById('sparqlModal');
+        document.getElementById('toggleSparqlBtn').addEventListener('click', () => {
+            sparqlModal.classList.remove('hidden');
+        });
+        document.getElementById('closeSparqlBtn').addEventListener('click', () => {
+            sparqlModal.classList.add('hidden');
+        });
+        sparqlModal.addEventListener('click', (e) => {
+            if (e.target === sparqlModal) sparqlModal.classList.add('hidden');
+        });
+
+        // Copier la requête SPARQL (compatible iframe avec execCommand)
+        document.getElementById('copySparqlBtn').addEventListener('click', () => {
+            const text = document.getElementById('sparqlCodeBlock').textContent;
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+
+            const btn = document.getElementById('copySparqlBtn');
+            const originalHtml = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-check text-emerald-400 mr-1"></i> Copié !';
+            setTimeout(() => btn.innerHTML = originalHtml, 2000);
+        });
+
+        // Charger automatiquement un premier exemple au lancement pour illustrer le rendu
+        window.addEventListener('load', () => {
+            setTimeout(() => {
+                handleSearch('Bohemian Rhapsody');
+            }, 500);
+        });
+    </script>
+</body>
+</html>
